@@ -1,0 +1,27 @@
+[Unit]
+Description=Firebird SQL MCP — serwer MCP tylko do odczytu
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=firebird-sql-mcp
+Group=firebird-sql-mcp
+WorkingDirectory=/opt/firebird-sql-mcp
+Environment=FIREBIRD_MCP_CONFIG=/etc/firebird-sql-mcp/config.toml
+ExecStart=/opt/firebird-sql-mcp/.venv/bin/python -m firebird_sql_mcp
+Restart=on-failure
+RestartSec=5
+
+# Utwardzenie
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/firebird-sql-mcp
+ReadOnlyPaths=/etc/firebird-sql-mcp /opt/firebird-sql-mcp
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

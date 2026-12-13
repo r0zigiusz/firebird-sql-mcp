@@ -1,0 +1,91 @@
+# Firebird SQL MCP — example configuration for Firebird's sample database EMPLOYEE.FDB.
+# Copy to config/config.toml (or point FIREBIRD_MCP_CONFIG at it).
+# Passwords never go into this file — only paths to secret files.
+# (Configuration keys are in Polish: serwer = server, baza = database, lata = years, rola = role, narzedzia = tools,
+#  tabele = tables, bezpieczenstwo = security, limity = limits.)
+
+[serwer]
+host = "127.0.0.1"          # behind a reverse proxy (nginx / Cloudflare Tunnel) keep 127.0.0.1
+port = 8765
+# Public HTTPS address under which the MCP client (e.g. claude.ai) sees the server.
+public_url = "http://127.0.0.1:8765"
+# Extra Host headers accepted by the server (DNS-rebinding protection).
+allowed_hosts = ["127.0.0.1:8765", "localhost:8765"]
+# Proxies trusted for X-Forwarded-For (real client IP for login rate limits). Docker: the compose network.
+zaufane_proxy = "127.0.0.1"
+stan_dir = "var"            # SQLite with OAuth clients/tokens + audit log
+
+[auth]
+# "oauth" — built-in OAuth 2.1 server with a login page (required by claude.ai connectors)
+# "brak"  — no auth; ONLY for local testing (MCP Inspector, Claude Code on the same machine)
+tryb = "oauth"
+plik_uzytkownikow = "config/uzytkownicy.toml"
+access_token_ttl_s = 28800      # 8 h
+refresh_token_ttl_s = 2592000   # 30 days
+rola_bez_auth = "full"          # role used when tryb = "brak"
+
+[panel]
+# Admin panel /admin (user accounts, invitations, audit log) — reachable ONLY from these networks.
+wlaczony = true
+sieci = ["127.0.0.0/8", "::1/128"]
+nazwa_konektora = "Firebird SQL (read-only)"   # connector name shown in invitation messages
+zaproszenie_waznosc_h = 72                     # activation link validity
+
+[baza]
+opis = "Firebird sample database EMPLOYEE.FDB: employees, departments, jobs, salaries, customers, sales orders"
+host = "127.0.0.1"
+port = 3050
+charset = "UTF8"
+plik_hasla = "~/.firebird-mcp-db"   # FB_USER=... / FB_PASSWORD=...  (chmod 600)
+bezczynnosc_s = 60                  # idle connections are closed after this many seconds
+# okno_serwisowe = "02:15-03:30"    # optional nightly window when the replica is being restored (queries refused)
+
+# Year → database file. Legacy ERPs often keep one file per year; a single-file database has one entry.
+# The file name MUST contain the replica marker (see [bezpieczenstwo].znacznik_kopii) — the server refuses
+# to start against anything that does not look like a read-only copy.
+[baza.lata]
+2026 = "/var/lib/firebird/data/employee-RO.fdb"
+
+[katalog]
+# Domain knowledge (rules, table descriptions, examples). Default: firebird_sql_mcp/katalog/opisy.toml.
+# opisy = "/etc/firebird-sql-mcp/opisy.toml"
+
+# Additional databases on the same Firebird server. Tools select one with the `database` parameter;
+# a role gets access through its `bazy` list.
+# [bazy.archive]
+# opis = "Archive of closed years"
+# [bazy.archive.lata]
+# 2020 = "/var/lib/firebird/data/archive2020-RO.fdb"
+
+[limity]
+max_wierszy = 2000          # hard cap on rows returned to the model
+domyslnie_wierszy = 200
+timeout_s = 60              # after this the query is cancelled on the server (MON$STATEMENTS)
+max_rownoleglych = 4        # concurrent queries to the database
+
+# Roles: databases, tools and tables (for run_sql / sample_rows).
+# bazy: list of databases (default ["main"]); "*" = all.
+# tabele: names or prefixes ending with '*'; "*" = all (except the globally forbidden ones).
+[role.sales]
+opis = "Sales: customers and orders"
+narzedzia = ["catalog", "describe_table", "search_schema", "sample_rows", "run_sql", "list_databases", "sales_summary"]
+tabele = ["SALES", "CUSTOMER", "COUNTRY", "PROJECT"]
+
+[role.hr]
+opis = "HR: employees, departments, jobs and salaries"
+narzedzia = ["catalog", "describe_table", "search_schema", "sample_rows", "run_sql", "list_databases"]
+tabele = ["EMPLOYEE", "DEPARTMENT", "JOB", "SALARY_HISTORY", "COUNTRY", "EMPLOYEE_PROJECT", "PROJECT", "PHONE_LIST"]
+
+[role.full]
+opis = "Full read access"
+bazy = ["*"]
+narzedzia = ["*"]
+tabele = ["*"]
+
+[bezpieczenstwo]
+# Always forbidden regardless of role. The code adds RDB$*, MON$*, SRV$* and columns like *PASS*, *TOKEN*,
+# *SECRET*, PIN. List here the tables of YOUR database that hold credentials, tokens or keys.
+tabele_zabronione = []
+kolumny_zabronione = []
+# Substring that every database file name must contain (marks a read-only replica). "" disables the check.
+znacznik_kopii = "-RO"

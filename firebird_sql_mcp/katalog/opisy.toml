@@ -1,0 +1,157 @@
+# Domain knowledge for the main database — here: Firebird's bundled sample database EMPLOYEE.FDB.
+# The technical structure (columns, types, indexes, keys) is read live from RDB$ tables; this file adds what the
+# schema cannot tell an LLM: meaning of columns, business rules, join paths and worked examples.
+# Replace it with a description of your own database (or point [katalog].opisy in config.toml to another file).
+
+ogolne = """
+EMPLOYEE.FDB is the sample database shipped with Firebird: a small fictional company with departments, employees,
+jobs, salary history, projects, customers and sales orders.
+Monetary values are in the currency of the job/customer country (see COUNTRY.CURRENCY); amounts in SALES are not
+converted — do not add them across currencies without saying so.
+"""
+
+dialekt = """
+Firebird, SQL dialect 3:
+- row limit: `SELECT FIRST 10 SKIP 20 ...` (no LIMIT/OFFSET)
+- text literals in single quotes '...'; double quotes are rejected by the server's SQL guard
+- CHAR columns are blank-padded → use TRIM() when displaying or grouping text
+- dates are TIMESTAMP → filter with ranges: `ORDER_DATE >= '1993-01-01' and ORDER_DATE < '1994-01-01'`;
+  parts with EXTRACT(YEAR FROM x), EXTRACT(MONTH FROM x)
+- string aggregation: LIST(DISTINCT x, ', ')
+- CTEs (WITH) are available; window functions (OVER) require Firebird 3.0+
+"""
+
+[[zasady]]
+nazwa = "Sales — which orders count"
+tresc = """
+An order is one row of SALES (PO_NUMBER). ORDER_STATUS is one of 'new', 'open', 'waiting', 'shipped'.
+"Sales" in the sense of completed business usually means ORDER_STATUS = 'shipped'; say which statuses you included.
+PAID = 'y' / 'n'. TOTAL_VALUE is the order value before DISCOUNT (a fraction, e.g. 0.1 = 10%).
+"""
+
+[[zasady]]
+nazwa = "Employees and organisation"
+tresc = """
+Department hierarchy: DEPARTMENT.HEAD_DEPT → DEPARTMENT.DEPT_NO (root department has HEAD_DEPT null).
+Department manager: DEPARTMENT.MNGR_NO → EMPLOYEE.EMP_NO.
+A job is identified by three columns together: (JOB_CODE, JOB_GRADE, JOB_COUNTRY) — join EMPLOYEE to JOB on all three.
+Salary is in the currency of EMPLOYEE.JOB_COUNTRY (COUNTRY.CURRENCY) — compare salaries only within one country.
+"""
+
+[[zasady]]
+nazwa = "Personal data"
+tresc = """
+EMPLOYEE, SALARY_HISTORY and CUSTOMER contact fields are personal data. Prefer aggregates (counts, averages per
+department/job) over listing individuals unless the user explicitly asks for a specific person.
+"""
+
+[tabele.EMPLOYEE]
+opis = "Employees — one row per person"
+zlaczenia = ["DEPT_NO → DEPARTMENT.DEPT_NO", "(JOB_CODE, JOB_GRADE, JOB_COUNTRY) → JOB", "JOB_COUNTRY → COUNTRY.COUNTRY",
+             "EMP_NO ← SALES.SALES_REP, SALARY_HISTORY.EMP_NO, EMPLOYEE_PROJECT.EMP_NO, PROJECT.TEAM_LEADER, DEPARTMENT.MNGR_NO"]
+[tabele.EMPLOYEE.kolumny]
+EMP_NO = "employee id (key)"
+FULL_NAME = "computed: 'LAST_NAME, FIRST_NAME'"
+HIRE_DATE = "date of hire"
+DEPT_NO = "department → DEPARTMENT"
+JOB_CODE = "job code (part of the JOB key)"
+JOB_GRADE = "job grade (part of the JOB key)"
+JOB_COUNTRY = "country of the job; also the currency of SALARY"
+SALARY = "current annual salary in the job country's currency"
+PHONE_EXT = "internal phone extension"
+
+[tabele.DEPARTMENT]
+opis = "Departments, organised as a tree"
+zlaczenia = ["HEAD_DEPT → DEPARTMENT.DEPT_NO (parent)", "MNGR_NO → EMPLOYEE.EMP_NO (manager)"]
+[tabele.DEPARTMENT.kolumny]
+DEPT_NO = "department code (key)"
+DEPARTMENT = "department name"
+HEAD_DEPT = "parent department; null for the top of the tree"
+MNGR_NO = "manager → EMPLOYEE.EMP_NO"
+BUDGET = "department budget"
+LOCATION = "city of the department"
+
+[tabele.JOB]
+opis = "Job definitions with salary ranges, per country"
+zlaczenia = ["(JOB_CODE, JOB_GRADE, JOB_COUNTRY) ← EMPLOYEE", "JOB_COUNTRY → COUNTRY.COUNTRY"]
+[tabele.JOB.kolumny]
+JOB_TITLE = "job title"
+MIN_SALARY = "lower end of the salary range"
+MAX_SALARY = "upper end of the salary range"
+
+[tabele.SALARY_HISTORY]
+opis = "History of salary changes — one row per change"
+zlaczenia = ["EMP_NO → EMPLOYEE.EMP_NO"]
+[tabele.SALARY_HISTORY.kolumny]
+CHANGE_DATE = "when the change was made"
+OLD_SALARY = "salary before the change"
+NEW_SALARY = "computed: salary after the change"
+
+[tabele.COUNTRY]
+opis = "Countries and their currencies"
+[tabele.COUNTRY.kolumny]
+COUNTRY = "country name (key)"
+CURRENCY = "currency used for salaries and sales in that country"
+
+[tabele.CUSTOMER]
+opis = "Customers"
+zlaczenia = ["CUST_NO ← SALES.CUST_NO", "COUNTRY → COUNTRY.COUNTRY"]
+[tabele.CUSTOMER.kolumny]
+CUST_NO = "customer id (key)"
+CUSTOMER = "customer (company) name"
+COUNTRY = "customer country"
+ON_HOLD = "'*' = account on hold, null = active"
+
+[tabele.SALES]
+opis = "Sales orders — one row per purchase order"
+zlaczenia = ["CUST_NO → CUSTOMER.CUST_NO", "SALES_REP → EMPLOYEE.EMP_NO"]
+[tabele.SALES.kolumny]
+PO_NUMBER = "purchase order number (key)"
+ORDER_STATUS = "'new', 'open', 'waiting' or 'shipped'"
+ORDER_DATE = "date the order was placed"
+SHIP_DATE = "date shipped (null if not shipped)"
+PAID = "'y' / 'n'"
+QTY_ORDERED = "quantity ordered"
+TOTAL_VALUE = "order value before discount"
+DISCOUNT = "discount as a fraction (0.1 = 10%)"
+ITEM_TYPE = "'software', 'hardware' or 'other'"
+SALES_REP = "sales representative → EMPLOYEE.EMP_NO"
+
+[tabele.PROJECT]
+opis = "Projects"
+zlaczenia = ["TEAM_LEADER → EMPLOYEE.EMP_NO", "PROJ_ID ← EMPLOYEE_PROJECT.PROJ_ID, PROJ_DEPT_BUDGET.PROJ_ID"]
+[tabele.PROJECT.kolumny]
+PROJ_ID = "project id (key)"
+PROJ_NAME = "project name"
+PRODUCT = "product type the project belongs to"
+
+[tabele.EMPLOYEE_PROJECT]
+opis = "Which employees work on which projects (many-to-many)"
+zlaczenia = ["EMP_NO → EMPLOYEE.EMP_NO", "PROJ_ID → PROJECT.PROJ_ID"]
+
+[tabele.PROJ_DEPT_BUDGET]
+opis = "Projected budget of each project per department and fiscal year"
+zlaczenia = ["PROJ_ID → PROJECT.PROJ_ID", "DEPT_NO → DEPARTMENT.DEPT_NO"]
+
+[[przyklady]]
+pytanie = "Headcount and average salary per department (USA jobs only, one currency)"
+sql = """
+select trim(d.DEPARTMENT) as department, count(*) as headcount, round(avg(e.SALARY), 0) as avg_salary
+from EMPLOYEE e
+join DEPARTMENT d on d.DEPT_NO = e.DEPT_NO
+where e.JOB_COUNTRY = 'USA'
+group by 1
+order by 2 desc
+"""
+
+[[przyklady]]
+pytanie = "Top 5 customers by value of shipped orders"
+sql = """
+select first 5 trim(c.CUSTOMER) as customer, trim(c.COUNTRY) as country,
+       count(*) as orders, sum(s.TOTAL_VALUE) as total_value
+from SALES s
+join CUSTOMER c on c.CUST_NO = s.CUST_NO
+where s.ORDER_STATUS = 'shipped'
+group by 1, 2
+order by 4 desc
+"""

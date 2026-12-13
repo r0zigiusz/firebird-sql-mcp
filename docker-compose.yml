@@ -1,0 +1,78 @@
+# Firebird SQL MCP — Docker Compose. Wejście z internetu: wybierz JEDEN profil:
+#   docker compose --profile nginx up -d        → nginx + Let's Encrypt (wymaga przekierowania portów 80/443)
+#   docker compose --profile cloudflare up -d   → Cloudflare Tunnel (bez otwierania portów; domena w Cloudflare)
+# Konfiguracja: ./dane/config (config.toml, db.env, uzytkownicy.toml, opisy.toml) — patrz deploy/README.md
+name: firebird-sql-mcp
+
+services:
+  firebird-sql-mcp:
+    build: .
+    image: firebird-sql-mcp:latest
+    restart: unless-stopped
+    # uid/gid procesu w kontenerze = właściciel ./dane na hoście → bez sudo/chown
+    user: "${APP_UID:-10001}:${APP_GID:-10001}"
+    environment:
+      # Test (przed domeną): FIREBIRD_MCP_PUBLIC_URL=http://127.0.0.1:8765 w .env. Produkcja: https://${DOMENA}
+      FIREBIRD_MCP_PUBLIC_URL: "${FIREBIRD_MCP_PUBLIC_URL:-https://${DOMENA:-ustaw-DOMENA-w-env}}"
+      TZ: ${TZ:-UTC}                 # okno serwisowe (okno_serwisowe) liczone w tej strefie czasowej
+    # tylko localhost hosta: testy przez tunel SSH i monitoring; z sieci/internetu niedostępne
+    # BIND_ADRES=<IP hosta w LAN> w .env → panel /admin dostępny z LAN bez tunelu SSH (domyślnie tylko localhost)
+    ports: ["${BIND_ADRES:-127.0.0.1}:8765:8765"]
+    volumes:
+      - ./dane/config:/etc/firebird-sql-mcp          # rw: narzędzie admin zapisuje konta
+      - ./dane/stan:/var/lib/firebird-sql-mcp        # tokeny OAuth (SQLite) + audyt
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    expose: ["8765"]
+    networks: [mcp]
+    logging: {driver: json-file, options: {max-size: "20m", max-file: "5"}}
+
+  # ---- wariant A: nginx + certbot (porty 80/443 przekierowane na tę maszynę) ----
+  nginx:
+    profiles: [nginx]
+    image: nginx:1.31.9-alpine
+    restart: unless-stopped
+    depends_on: [firebird-sql-mcp]
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMENA: ${DOMENA:-}
+      NGINX_ENVSUBST_FILTER: "^DOMENA$"
+    # przeładowanie co 6 h, żeby nginx podchwycił odnowiony certyfikat
+    command: ["/bin/sh", "-c", "while :; do sleep 6h; nginx -s reload; done & exec /docker-entrypoint.sh nginx -g 'daemon off;'"]
+    volumes:
+      - ./deploy/docker/nginx/firebird-sql-mcp.conf.template:/etc/nginx/templates/default.conf.template:ro
+      # dodatkowe serwisy na tych samych portach 80/443 (np. other.example.com); pliki *.conf tylko na maszynie, poza repo
+      - ./dane/nginx-dodatkowe:/etc/nginx/conf.d/dodatkowe:ro
+      - ./dane/certbot/conf:/etc/letsencrypt:ro
+      - ./dane/certbot/www:/var/www/certbot:ro
+    networks: [mcp]
+    logging: {driver: json-file, options: {max-size: "20m", max-file: "5"}}
+
+  certbot:
+    profiles: [nginx]
+    image: certbot/certbot:v3.0.1
+    restart: unless-stopped
+    volumes:
+      - ./dane/certbot/conf:/etc/letsencrypt
+      - ./dane/certbot/www:/var/www/certbot
+    # odnawianie co 12 h (nginx przeładowuje się sam co 6 h)
+    entrypoint: ["/bin/sh", "-c", "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"]
+
+  # ---- wariant B: Cloudflare Tunnel (połączenie tylko wychodzące) ----
+  cloudflared:
+    profiles: [cloudflare]
+    image: cloudflare/cloudflared:latest   # po pierwszym uruchomieniu przypnij konkretną wersję
+    restart: unless-stopped
+    depends_on: [firebird-sql-mcp]
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}   
+    networks: [mcp]
+    logging: {driver: json-file, options: {max-size: "20m", max-file: "5"}}
+
+networks:
+  mcp:
+    ipam:
+      config: [{subnet: 172.30.0.0/24}]   # stała podsieć → zaufane_proxy = "172.30.0.0/24"

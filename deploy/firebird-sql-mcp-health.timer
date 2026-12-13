@@ -1,0 +1,11 @@
+[Unit]
+Description=Firebird SQL MCP — sprawdzenie co 5 minut (poza oknem nocnym 02:15–03:30)
+
+[Timer]
+OnCalendar=*-*-* 00,01,04..23:00/5:00
+OnCalendar=*-*-* 02:00,05,10:00
+OnCalendar=*-*-* 03:35/5:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

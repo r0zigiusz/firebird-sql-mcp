@@ -1,0 +1,14 @@
+.venv
+var
+dane
+.git
+.pytest_cache
+**/__pycache__
+*.egg-info
+build
+config/*.toml
+!config/config.example.toml
+schema
+docs
+tests
+deploy

@@ -1,0 +1,7 @@
+[Unit]
+Description=Firebird SQL MCP — sprawdzenie połączenia z kopiami bazy
+
+[Service]
+Type=oneshot
+# Poza oknem serwisowym: gdy /health?db=1 zwraca błąd, wpis do journala z priorytetem err (pod alerting).
+ExecStart=/bin/sh -c 'curl -fsS --max-time 30 "http://127.0.0.1:8765/health?db=1" >/dev/null || { echo "Firebird SQL MCP: brak połączenia z bazą lub serwer nie działa" | systemd-cat -t firebird-sql-mcp-health -p err; exit 1; }'

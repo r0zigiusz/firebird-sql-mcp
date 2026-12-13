@@ -1,0 +1,10 @@
+# Log audytu zawiera treść zapytań (mogą dotyczyć danych osobowych klientów) — retencja 180 dni, do ustalenia z firmą.
+/var/lib/firebird-sql-mcp/audyt.jsonl {
+    daily
+    rotate 180
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 firebird-sql-mcp firebird-sql-mcp
+}
